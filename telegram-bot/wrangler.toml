@@ -1,0 +1,15 @@
+name = "ase-play-names-telegram-bot"
+main = "src/index.js"
+compatibility_date = "2026-11-09"
+
+[vars]
+MARKETPLACE_URL = "https://feature-asentum-names-market.aseflipgame.pages.dev/names"
+
+[triggers]
+crons = ["*/1 * * * *"]
+
+# D1 database ID configured for the Cloudflare-created database.
+[[d1_databases]]
+binding = "DB"
+database_name = "ase-play-names-bot"
+database_id = "e521dc70-9f71-4a16-9c4a-203841bf2797"

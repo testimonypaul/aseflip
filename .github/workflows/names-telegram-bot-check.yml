@@ -1,0 +1,50 @@
+name: Names Telegram Bot checks
+
+on:
+  push:
+    branches:
+      - feature/telegram-names-bot
+    paths:
+      - "telegram-bot/**"
+      - ".github/workflows/names-telegram-bot-check.yml"
+  pull_request:
+    paths:
+      - "telegram-bot/**"
+      - ".github/workflows/names-telegram-bot-check.yml"
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check Worker JavaScript syntax
+        working-directory: telegram-bot
+        run: npm run check
+      - name: Validate ordered D1 migrations
+        working-directory: telegram-bot
+        run: |
+          python - <<'PY'
+          import pathlib
+          import sqlite3
+          files = sorted(pathlib.Path("migrations").glob("[0-9][0-9][0-9][0-9]_*.sql"))
+          if not files:
+              raise SystemExit("No numbered D1 migrations found.")
+          versions = [p.name[:4] for p in files]
+          if versions != [f"{i:04d}" for i in range(1, len(files) + 1)]:
+              raise SystemExit(f"Migration numbering must be consecutive: {versions}")
+          db = sqlite3.connect(":memory:")
+          db.execute("PRAGMA foreign_keys = ON")
+          for path in files:
+              db.executescript(path.read_text())
+          applied = db.execute(
+              "SELECT version FROM bot_schema_migrations ORDER BY version"
+          ).fetchall()
+          if [row[0] for row in applied] != versions:
+              raise SystemExit("Migration ledger does not match migration files.")
+          print(f"Validated {len(files)} ordered D1 migrations.")
+          PY
