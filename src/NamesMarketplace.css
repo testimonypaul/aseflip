@@ -323,9 +323,8 @@
 .nm-exclusive-heading h3 { margin-top:5px; color:var(--nm-text); font-family:"Orbitron","Rajdhani",sans-serif; font-size:18px; font-weight:900; }
 .nm-exclusive-heading p { margin-top:4px; color:var(--nm-muted); font-size:10px; }
 .nm-exclusive-count { flex:0 0 auto; padding:7px 9px; border:1px solid rgba(208,166,86,.28); border-radius:8px; color:#c9a66a; background:rgba(198,151,73,.07); font-size:8px; font-weight:950; letter-spacing:.1em; }
-.nm-marquee-window { overflow:hidden; mask-image:linear-gradient(90deg,transparent,#000 4%,#000 96%,transparent); }
-.nm-marquee-track { display:flex; width:max-content; gap:12px; animation:nm-exclusive-scroll 34s linear infinite; }
-.nm-marquee-window:hover .nm-marquee-track { animation-play-state:paused; }
+.nm-marquee-window { overflow-x:auto; overflow-y:hidden; padding-bottom:6px; overscroll-behavior-x:contain; -webkit-overflow-scrolling:touch; scrollbar-width:thin; }
+.nm-marquee-track { display:flex; width:max-content; gap:12px; }
 .nm-exclusive-card { display:flex; flex-direction:column; justify-content:center; gap:7px; flex:0 0 220px; min-height:112px; padding:14px 16px; border:1px solid rgba(207,166,94,.24); border-radius:13px; background:linear-gradient(145deg,rgba(176,132,64,.11),rgba(94,76,135,.08)),var(--nm-card); }
 .nm-exclusive-card.is-preview { border-style:dashed; }
 .nm-exclusive-crown { color:#c9a66a; font-size:8px; font-weight:950; letter-spacing:.13em; }
@@ -335,7 +334,6 @@
 .nm-exclusive-proof { color:var(--nm-muted); font-size:8px; font-weight:750; }
 .nm-exclusive-empty { padding:18px 12px; border:1px dashed var(--nm-border); border-radius:11px; color:var(--nm-muted); font-size:10px; text-align:center; }
 .nm-preview-note { display:block; margin-top:10px; color:#c9a66a; font-size:8px; font-weight:950; letter-spacing:.12em; text-align:right; }
-@keyframes nm-exclusive-scroll { from { transform:translateX(0); } to { transform:translateX(-50%); } }
 .nm-recent-trades { margin-top:18px; }
 .nm-feed-refresh { padding:7px 10px; border:1px solid var(--nm-border); border-radius:8px; color:var(--nm-text-soft); background:var(--nm-panel-strong); font:inherit; font-size:9px; font-weight:900; cursor:pointer; }
 .nm-feed-refresh:disabled { opacity:.5; cursor:wait; }
