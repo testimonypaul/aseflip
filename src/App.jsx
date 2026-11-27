@@ -17,6 +17,9 @@ const NAME_REGISTRY_CONTRACT_ADDRESS = 'ase1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqty736
 const DAILY_REWARD_WINS_URL = String(import.meta.env.VITE_DAILY_REWARD_API_URL || '').trim();
 const EXPLORER_BASE = 'https://explorer.asentum.com';
 const ASENTUM_RPC_URL = String(import.meta.env.VITE_ASENTUM_RPC_URL || 'https://testnet.asentum.com').trim().replace(/\/+$/, '');
+const MINEBET_ORIGIN = 'https://minebet.asebet.uk';
+const MINEBET_BRIDGE_CHANNEL = 'aseplay:minebet-wallet';
+const MINEBET_BRIDGE_VERSION = 1;
 const WEI_PER_ASE = 10n ** 18n;
 const PENDING_STORAGE_KEY = 'aseflip:v3:pending-round';
 const STATS_STORAGE_KEY = 'aseflip:v3:player-stats';
@@ -550,6 +553,9 @@ function AsePlayApp() {
   }, [address]);
   const walletNativeAddress = vaultActive ? vault.address : (asentumWallet.ase1Address || '');
   const [chooserOpen, setChooserOpen] = useState(false);
+  const minebetIframeRef = useRef(null);
+  const minebetBridgeReadyRef = useRef(false);
+  const [minebetBridgeStatus, setMinebetBridgeStatus] = useState('waiting');
   const openConnect = () => setChooserOpen(true);
   // Reads always use the public RPC; writes go through whichever wallet is connected.
   const contract = useMemo(
@@ -588,6 +594,85 @@ function AsePlayApp() {
     return { ...receipt, success };
   }, []);
   const { balance, refresh } = useBalance(vaultActive ? vault.address : undefined);
+
+  // Read-only identity bridge for the Mine$Bet cross-origin iframe.
+  // The iframe never receives a signer, private key, or arbitrary transaction capability.
+  const sendMineBetWalletState = useCallback(() => {
+    const target = minebetIframeRef.current?.contentWindow;
+    if (!target) return;
+
+    target.postMessage({
+      channel: MINEBET_BRIDGE_CHANNEL,
+      version: MINEBET_BRIDGE_VERSION,
+      type: 'wallet:state',
+      payload: {
+        connected: Boolean(asentumWallet.connected),
+        address: asentumWallet.connected ? String(asentumWallet.ase1Address || '') : '',
+        name: asentumWallet.connected ? (asentumWallet.name || null) : null,
+        network: 'Asentum Testnet',
+        chainId: 1423,
+        rpcUrl: String(activeRpcUrl || ASENTUM_RPC_URL),
+        capabilities: {
+          accountRead: true,
+          requestConnect: true,
+          signMessage: false,
+          transactionSigning: false,
+        },
+      },
+    }, MINEBET_ORIGIN);
+  }, [asentumWallet.connected, asentumWallet.ase1Address, asentumWallet.name, activeRpcUrl]);
+
+  useEffect(() => {
+    const handleMineBetBridgeMessage = (event) => {
+      if (event.origin !== MINEBET_ORIGIN) return;
+      if (event.source !== minebetIframeRef.current?.contentWindow) return;
+
+      const message = event.data;
+      if (!message || message.channel !== MINEBET_BRIDGE_CHANNEL || message.version !== MINEBET_BRIDGE_VERSION) return;
+
+      if (message.type === 'bridge:ready') {
+        minebetBridgeReadyRef.current = true;
+        setMinebetBridgeStatus(asentumWallet.connected ? 'connected' : 'ready');
+        sendMineBetWalletState();
+        return;
+      }
+
+      if (message.type === 'wallet:get-state') {
+        sendMineBetWalletState();
+        return;
+      }
+
+      if (message.type === 'wallet:request-connect') {
+        if (!asentumWallet.connected) asentumWallet.openConnect();
+        else sendMineBetWalletState();
+        return;
+      }
+
+      // Deliberately fail closed until Mine$Bet's contract/method interface is reviewed
+      // and a user-confirmed, narrowly scoped transaction flow is agreed with its team.
+      if (message.type === 'wallet:request-transaction') {
+        event.source?.postMessage({
+          channel: MINEBET_BRIDGE_CHANNEL,
+          version: MINEBET_BRIDGE_VERSION,
+          type: 'wallet:error',
+          payload: {
+            requestId: typeof message.requestId === 'string' ? message.requestId : null,
+            code: 'TRANSACTIONS_NOT_BRIDGED',
+            message: 'Transaction signing is not enabled in this read-only bridge. MineBet must integrate @asentum/connect directly or agree a restricted transaction flow with ASE-PLAY.',
+          },
+        }, MINEBET_ORIGIN);
+      }
+    };
+
+    window.addEventListener('message', handleMineBetBridgeMessage);
+    return () => window.removeEventListener('message', handleMineBetBridgeMessage);
+  }, [asentumWallet.connected, asentumWallet.openConnect, sendMineBetWalletState]);
+
+  useEffect(() => {
+    if (!minebetBridgeReadyRef.current) return;
+    setMinebetBridgeStatus(asentumWallet.connected ? 'connected' : 'ready');
+    sendMineBetWalletState();
+  }, [asentumWallet.connected, asentumWallet.ase1Address, asentumWallet.name, sendMineBetWalletState]);
 
   const [flips, setFlips] = useState([]);
   const [customCfg, setCustomCfg] = useState(null);
@@ -1628,11 +1713,55 @@ Play on Asentum Testnet: https://aseflipgame.pages.dev/`;
       ) : activePage === 'minebet' ? (
         <main className="relative z-10 mx-auto flex w-full max-w-[1600px] flex-1 flex-col p-2 sm:p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cyan-400/20 bg-[#0b1020] px-4 py-3 text-xs text-slate-300">
-            <div><strong className="text-white">Mine$Bet</strong><span className="ml-2 text-cyan-300">Multiplayer · 5 ASE per round</span><p className="mt-1 text-slate-400">Connect using the Asentum extension or Telegram wallet. Supports desktop and mobile controls.</p></div>
+            <div><strong className="text-white">Mine$Bet</strong><span className="ml-2 text-cyan-300">Multiplayer · 5 ASE per round</span><p className="mt-1 text-slate-400">Shared Asentum account connection is being tested. Transaction signing remains inside the wallet flow.</p></div>
             <a href="https://t.me/AseBetAndMineBet" target="_blank" rel="noopener noreferrer" className="rounded-lg border border-slate-700 px-3 py-2 font-bold text-cyan-200 hover:border-cyan-400">Mine$Bet Telegram ↗</a>
           </div>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-400/20 bg-[#08111d] px-4 py-3 text-[11px] text-slate-300">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <strong className="text-white">ASE-PLAY wallet bridge</strong>
+                <span className={`rounded-full border px-2 py-0.5 font-bold ${minebetBridgeStatus === 'connected' ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300' : minebetBridgeStatus === 'ready' ? 'border-cyan-400/30 bg-cyan-400/10 text-cyan-200' : 'border-amber-400/30 bg-amber-400/10 text-amber-200'}`}>
+                  {minebetBridgeStatus === 'connected' ? 'WALLET CONNECTED' : minebetBridgeStatus === 'ready' ? 'BRIDGE DETECTED' : 'WAITING FOR PARTNER'}
+                </span>
+              </div>
+              <p className="mt-1 text-slate-400">
+                {minebetBridgeStatus === 'connected'
+                  ? `Asentum account ${asentumWallet.ase1Address || ''} is ready to sync.`
+                  : minebetBridgeStatus === 'ready'
+                    ? 'Mine$Bet bridge v1 detected. Connect an Asentum wallet to share the account address.'
+                    : 'The Mine$Bet iframe must implement the ASE-PLAY bridge v1 handshake before account sync can complete.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (!asentumWallet.connected) asentumWallet.openConnect();
+                else sendMineBetWalletState();
+              }}
+              className="rounded-lg border border-cyan-400/30 bg-cyan-400/10 px-3 py-2 font-black tracking-wide text-cyan-200 hover:border-cyan-300"
+            >
+              {asentumWallet.connected ? 'SYNC WALLET' : 'CONNECT ASENTUM WALLET'}
+            </button>
+          </div>
           <div className="min-h-[70vh] flex-1 overflow-hidden rounded-2xl border border-slate-800 bg-black">
-            <iframe src="https://minebet.asebet.uk" title="Mine$Bet multiplayer game" className="h-[70vh] min-h-[560px] w-full" allow="fullscreen; pointer-lock; autoplay; microphone" allowFullScreen referrerPolicy="strict-origin-when-cross-origin" />
+            <iframe
+              ref={minebetIframeRef}
+              src={MINEBET_ORIGIN}
+              title="Mine$Bet multiplayer game"
+              className="h-[70vh] min-h-[560px] w-full"
+              allow="fullscreen; pointer-lock; autoplay; microphone"
+              allowFullScreen
+              referrerPolicy="strict-origin-when-cross-origin"
+              onLoad={() => {
+                minebetBridgeReadyRef.current = false;
+                setMinebetBridgeStatus('waiting');
+                minebetIframeRef.current?.contentWindow?.postMessage({
+                  channel: MINEBET_BRIDGE_CHANNEL,
+                  version: MINEBET_BRIDGE_VERSION,
+                  type: 'bridge:ping',
+                }, MINEBET_ORIGIN);
+              }}
+            />
           </div>
         </main>
       ) : (activePage === 'lobby' || activePage === 'casino' || activePage === 'names' || activePage === 'presale') ? (
