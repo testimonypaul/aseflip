@@ -802,6 +802,16 @@ function AsePlayApp() {
   const [rewardNotifications, setRewardNotifications] = useState([]);
   const [showRewardInbox, setShowRewardInbox] = useState(false);
   const [expandedRewardId, setExpandedRewardId] = useState('');
+  const [notificationPosition, setNotificationPosition] = useState(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem('aseplay:notification-button-position:v1') || 'null');
+      return Number.isFinite(saved?.x) && Number.isFinite(saved?.y) ? { x: saved.x, y: saved.y } : null;
+    } catch { return null; }
+  });
+  const [isDraggingNotification, setIsDraggingNotification] = useState(false);
+  const notificationButtonRef = useRef(null);
+  const notificationDragRef = useRef(null);
+  const suppressNotificationClickRef = useRef(false);
   const dailyRewardPollBusyRef = useRef(false);
   const [shakeResult, setShakeResult] = useState(false);
   const musicRef = useRef(null);
@@ -835,6 +845,76 @@ function AsePlayApp() {
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const handleNotificationPointerDown = (event) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    notificationDragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: rect.left,
+      originY: rect.top,
+      width: rect.width,
+      height: rect.height,
+      moved: false,
+      latestPosition: { x: rect.left, y: rect.top },
+    };
+    try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* pointer capture is optional */ }
+  };
+
+  const handleNotificationPointerMove = (event) => {
+    const drag = notificationDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const deltaX = event.clientX - drag.startX;
+    const deltaY = event.clientY - drag.startY;
+    if (!drag.moved && Math.hypot(deltaX, deltaY) < 5) return;
+    drag.moved = true;
+    event.preventDefault();
+    const maxX = Math.max(8, window.innerWidth - drag.width - 8);
+    const maxY = Math.max(8, window.innerHeight - drag.height - 8);
+    const next = {
+      x: Math.min(maxX, Math.max(8, drag.originX + deltaX)),
+      y: Math.min(maxY, Math.max(8, drag.originY + deltaY)),
+    };
+    drag.latestPosition = next;
+    setNotificationPosition(next);
+    setIsDraggingNotification(true);
+  };
+
+  const finishNotificationPointer = (event) => {
+    const drag = notificationDragRef.current;
+    if (!drag || (event && drag.pointerId !== event.pointerId)) return;
+    if (drag.moved && drag.latestPosition) {
+      if (event?.type !== 'pointercancel') suppressNotificationClickRef.current = true;
+      setNotificationPosition(drag.latestPosition);
+      try {
+        window.localStorage.setItem('aseplay:notification-button-position:v1', JSON.stringify(drag.latestPosition));
+      } catch { /* position persistence is optional */ }
+    }
+    notificationDragRef.current = null;
+    setIsDraggingNotification(false);
+  };
+
+  useEffect(() => {
+    const keepNotificationButtonVisible = () => {
+      setNotificationPosition((current) => {
+        if (!current) return current;
+        const rect = notificationButtonRef.current?.getBoundingClientRect();
+        const width = rect?.width || 160;
+        const height = rect?.height || 44;
+        const next = {
+          x: Math.min(Math.max(8, window.innerWidth - width - 8), Math.max(8, current.x)),
+          y: Math.min(Math.max(8, window.innerHeight - height - 8), Math.max(8, current.y)),
+        };
+        try { window.localStorage.setItem('aseplay:notification-button-position:v1', JSON.stringify(next)); } catch { /* local storage is optional */ }
+        return next;
+      });
+    };
+    window.addEventListener('resize', keepNotificationButtonVisible);
+    keepNotificationButtonVisible();
+    return () => window.removeEventListener('resize', keepNotificationButtonVisible);
   }, []);
 
   const rewardInboxStorageKey = connected && walletNativeAddress
@@ -1737,9 +1817,8 @@ Play on Asentum Testnet: https://aseflipgame.pages.dev/`;
           )}
         </aside>
       )}
-      {connected && walletNativeAddress && (
-        <>
-          {showRewardInbox && (
+      <>
+        {showRewardInbox && (
             <section
               className="fixed bottom-[5.2rem] right-4 z-[120] flex max-h-[min(70vh,34rem)] w-[min(25rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-cyan-300/30 bg-[#081426]/[0.98] text-left shadow-[0_20px_70px_rgba(0,0,0,0.72),0_0_35px_rgba(34,211,238,0.13)] backdrop-blur-xl"
               aria-label="ASE-PLAY notification inbox"
@@ -1758,7 +1837,13 @@ Play on Asentum Testnet: https://aseflipgame.pages.dev/`;
                 >×</button>
               </div>
               <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
-                {rewardNotifications.length ? rewardNotifications.map((item) => {
+                {!connected || !walletNativeAddress ? (
+                  <div className="px-4 py-8 text-center">
+                    <div className="text-2xl">🔐</div>
+                    <p className="mt-2 text-xs font-bold text-slate-200">Connect your wallet</p>
+                    <p className="mt-1 text-[10px] leading-5 text-slate-400">Connect your Asentum wallet using the button in the header to load your personal reward notifications.</p>
+                  </div>
+                ) : rewardNotifications.length ? rewardNotifications.map((item) => {
                   const expanded = expandedRewardId === String(item.id);
                   return (
                     <article key={item.id} className="overflow-hidden rounded-xl border border-white/10 bg-white/[0.035]">
@@ -1809,15 +1894,35 @@ Play on Asentum Testnet: https://aseflipgame.pages.dev/`;
                   </div>
                 )}
               </div>
-              <div className="border-t border-white/10 px-4 py-2 text-[9px] text-slate-500">Saved on this browser for this connected wallet until removed.</div>
+              <div className="border-t border-white/10 px-4 py-2 text-[9px] text-slate-500">{connected && walletNativeAddress ? 'Saved on this browser for this connected wallet until removed.' : 'Your reward inbox is private to your connected wallet.'}</div>
             </section>
           )}
           <button
+            ref={notificationButtonRef}
             type="button"
-            onClick={() => setShowRewardInbox((open) => !open)}
-            aria-label="Open notification inbox"
+            onPointerDown={handleNotificationPointerDown}
+            onPointerMove={handleNotificationPointerMove}
+            onPointerUp={finishNotificationPointer}
+            onPointerCancel={finishNotificationPointer}
+            onClick={() => {
+              if (suppressNotificationClickRef.current) {
+                suppressNotificationClickRef.current = false;
+                return;
+              }
+              setShowRewardInbox((open) => !open);
+            }}
+            aria-label="Open notification inbox. Drag to move."
+            aria-description="Drag this button to reposition it. Its position is saved on this device."
             aria-expanded={showRewardInbox}
-            className="fixed bottom-4 right-4 z-[125] inline-flex items-center gap-2 rounded-full border border-cyan-300/35 bg-[#081426]/95 px-4 py-3 text-xs font-black text-cyan-100 shadow-[0_12px_36px_rgba(0,0,0,0.55),0_0_22px_rgba(34,211,238,0.18)] backdrop-blur-xl transition hover:-translate-y-0.5 hover:border-cyan-200/70 hover:bg-[#10233c]"
+            title="Drag to move notifications"
+            style={{
+              ...(notificationPosition
+                ? { left: notificationPosition.x, top: notificationPosition.y, right: 'auto', bottom: 'auto' }
+                : {}),
+              touchAction: 'none',
+              cursor: isDraggingNotification ? 'grabbing' : 'grab',
+            }}
+            className={`fixed z-[125] inline-flex select-none items-center gap-2 rounded-full border border-cyan-300/35 bg-[#081426]/95 px-4 py-3 text-xs font-black text-cyan-100 shadow-[0_12px_36px_rgba(0,0,0,0.55),0_0_22px_rgba(34,211,238,0.18)] backdrop-blur-xl transition hover:-translate-y-0.5 hover:border-cyan-200/70 hover:bg-[#10233c] ${isDraggingNotification ? 'scale-[1.03] shadow-[0_16px_42px_rgba(34,211,238,0.24)]' : ''} ${notificationPosition ? '' : 'bottom-4 right-4'}`}
           >
             <span className="text-base">🔔</span>
             Notifications
@@ -1827,8 +1932,7 @@ Play on Asentum Testnet: https://aseflipgame.pages.dev/`;
               </span>
             )}
           </button>
-        </>
-      )}
+      </>
       <audio ref={musicRef} src={musicUrl || undefined} loop onPlay={() => setMusicPlaying(true)} onPause={() => setMusicPlaying(false)} />
       <div
         className="pointer-events-none absolute -inset-px transition-opacity duration-300 rounded-3xl"
